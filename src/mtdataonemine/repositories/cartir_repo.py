@@ -2,7 +2,6 @@ from __future__ import annotations
 import pandas as pd
 from datetime import datetime
 from sqlalchemy.engine import Engine
-from mtdataonemine.db import get_engine_local
 
 
 # === SELECTS EN SERVIDOR LOCAL (SQL_DATABASE) ===

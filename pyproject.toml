@@ -15,9 +15,15 @@ dependencies = [
   "python-dotenv",
   "customtkinter",
   "tkcalendar",
-  "pyautogui",
-  "pygetwindow",
 ]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-rxX"
 
 [tool.setuptools.packages.find]
 where = ["src"]

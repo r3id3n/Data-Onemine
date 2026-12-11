@@ -3,7 +3,6 @@ import os, logging
 import pandas as pd
 import pyodbc
 from datetime import datetime
-from sqlalchemy.engine import Engine
 from typing import Optional, Dict, Any
 
 from mtdataonemine.db.connections import get_engine_local

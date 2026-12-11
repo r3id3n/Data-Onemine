@@ -1,11 +1,15 @@
 from __future__ import annotations
-import os
+import logging
 import tkinter as tk
 import customtkinter as ctk
 from tkinter import ttk, messagebox
 from datetime import datetime
 import pandas as pd
 
+from mtdataonemine.ui import theme
+from mtdataonemine.ui.components.scroll import scrollable_page
+from mtdataonemine.ui.components import tarea
+from mtdataonemine.services import equipos_service as eq
 from mtdataonemine.services.cartir_service import (
     obtener_datos_cartir_local,
     insertar_cartirs_remoto,
@@ -26,7 +30,7 @@ def _tree_fill(tree: ttk.Treeview, df: pd.DataFrame | None):
     tree["show"] = "headings"
     for c in cols:
         tree.heading(c, text=c)
-        tree.column(c, anchor="center", width=max(100, int(900 / max(1, len(cols)))))
+    theme.stretch_columns(tree, cols, base_width=max(90, int(900 / max(1, len(cols)))))
     for _, row in df.iterrows():
         tree.insert("", "end", values=[row.get(c, "") for c in cols])
 
@@ -37,50 +41,23 @@ def _mostrar_listado_actual(
     txt_faltantes: tk.Text | None,
     all_equipment_names: list[str] | None,
 ):
-    """
-    Lee listado_actual.txt y actualiza los widgets.
-    Si se entrega all_equipment_names, calcula faltantes.
-    """
-    path_log = r"C:\Users\admalex\Desktop\app\listado_actual.txt"
+    """Refresca los paneles de equipos actualizados y faltantes."""
+    fecha, equipos = eq.leer_listado_actual()
+    label_fecha.configure(text=fecha or "Ejecutado: -")
 
-    if not os.path.exists(path_log):
-        # limpiar vistas
-        label_fecha.configure(text="Ejecutado: -")
-        txt_actualizados.configure(state="normal")
-        txt_actualizados.delete("1.0", tk.END)
-        txt_actualizados.configure(state="disabled")
-        if txt_faltantes is not None:
-            txt_faltantes.configure(state="normal")
-            txt_faltantes.delete("1.0", tk.END)
-            txt_faltantes.configure(state="disabled")
-        return
+    def _volcar(widget: tk.Text | None, texto: str):
+        if widget is None:
+            return
+        widget.configure(state="normal")
+        widget.delete("1.0", tk.END)
+        if texto:
+            widget.insert(tk.END, texto)
+        widget.configure(state="disabled")
 
-    with open(path_log, "r", encoding="utf-8") as f:
-        lineas = f.readlines()
-
-    if len(lineas) < 2:
-        label_fecha.configure(text="Ejecutado: -")
-        return
-
-    fecha = lineas[0].strip()
-    equipos_str = lineas[1].strip()
-    equipos_report = [x for x in equipos_str.split("-") if x]
-
-    label_fecha.configure(text=fecha)
-
-    txt_actualizados.configure(state="normal")
-    txt_actualizados.delete("1.0", tk.END)
-    txt_actualizados.insert(tk.END, "-".join(equipos_report))
-    txt_actualizados.configure(state="disabled")
-
-    # Faltantes (solo si se entregó la lista completa)
+    _volcar(txt_actualizados, "-".join(sorted(equipos)))
     if txt_faltantes is not None and all_equipment_names:
-        reported_set = set(equipos_report)
-        faltantes = [eq for eq in all_equipment_names if eq not in reported_set]
-        txt_faltantes.configure(state="normal")
-        txt_faltantes.delete("1.0", tk.END)
-        txt_faltantes.insert(tk.END, "-".join(faltantes))
-        txt_faltantes.configure(state="disabled")
+        _volcar(txt_faltantes, "-".join(eq.calcular_faltantes(equipos, all_equipment_names)))
+
 
 def _append_equipo_a_listado_y_refrescar(
     equipo_nombre: str,
@@ -89,29 +66,8 @@ def _append_equipo_a_listado_y_refrescar(
     txt_faltantes: tk.Text | None,
     all_equipment_names: list[str] | None,
 ):
-    """
-    Inserta (si no existe) el nombre en listado_actual.txt y refresca ambos paneles.
-    """
-    path = r"C:\Users\admalex\Desktop\app\listado_actual.txt"
-    existentes: set[str] = set()
-
-    # Lee existentes
-    if os.path.exists(path):
-        with open(path, "r", encoding="utf-8") as f:
-            lineas = f.readlines()
-        if len(lineas) >= 2:
-            existentes = set([x for x in lineas[1].strip().split("-") if x])
-
-    # Agrega si no estaba
-    if equipo_nombre:
-        existentes.add(equipo_nombre)
-
-    # Escribe archivo
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(f"Ejecutado: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
-        f.write("-".join(sorted(existentes)))
-
-    # Refresca UI (Actualizados y Faltantes globales)
+    """Añade el equipo al listado y refresca ambos paneles."""
+    eq.agregar_equipo(equipo_nombre)
     _mostrar_listado_actual(label_fecha, txt_actualizados, txt_faltantes, all_equipment_names)
 
 
@@ -136,17 +92,23 @@ def build_cartir_tab(
     # ----- Layout: izquierda (menú) + derecha (panel dinámico) -----
     container = ctk.CTkFrame(parent)
     container.pack(fill="both", expand=True)
-    left = ctk.CTkFrame(container, width=200)
+    left = ctk.CTkFrame(container, width=theme.px(200))
     left.pack(side="left", fill="y", padx=10, pady=10)
     right = ctk.CTkFrame(container)
     right.pack(side="left", fill="both", expand=True, padx=10, pady=10)
 
-    ctk.CTkLabel(left, text="Menú", font=("Arial", 16, "bold")).pack(pady=5)
+    ctk.CTkLabel(left, text="Menú", font=theme.FONT_TITLE()).pack(pady=5)
 
     # Paneles
     panel_servidor = ctk.CTkFrame(right)
     panel_equipos  = ctk.CTkFrame(right)
     panel_informe  = ctk.CTkFrame(right)
+
+    # Contenido de cada panel dentro de un area con scroll vertical:
+    # el panel Informe apila varias tablas y no entraba completo en pantalla.
+    srv = scrollable_page(panel_servidor)
+    eqp = scrollable_page(panel_equipos)
+    inf = scrollable_page(panel_informe)
 
     # ----- conmutador de paneles -----
     botones: dict[str, ctk.CTkButton] = {}
@@ -165,7 +127,7 @@ def build_cartir_tab(
         else:
             panel_servidor.pack(fill="both", expand=True)
 
-        botones[nombre].configure(fg_color=("#3B82F6", "#1E40AF"))
+        botones[nombre].configure(fg_color=theme.BTN_ACTIVE)
 
     def _add_btn(key: str, text: str, target: str):
         btn = ctk.CTkButton(left, text=text, command=lambda: _activar(target))
@@ -177,14 +139,14 @@ def build_cartir_tab(
     _add_btn("servidor", "Datos Servidor", "servidor")
 
     # ================== PANEL: SERVIDOR ==================
-    ctk.CTkLabel(panel_servidor, text="Servidor", font=("Arial", 14, "bold"))\
+    ctk.CTkLabel(srv, text="Servidor", font=theme.FONT_SUBTITLE())\
         .pack(anchor="w", padx=10, pady=(10, 6))
 
-    turno_lbl = ctk.CTkLabel(panel_servidor, text="", font=("Arial", 13, "bold"))
+    turno_lbl = ctk.CTkLabel(srv, text="", font=theme.FONT_SECTION())
     turno_lbl.pack(anchor="w", padx=10, pady=(0, 6))
 
     # Cabecera Cartir (CartirId / CreatedAt / UpdatedAt)
-    cartir_header = ctk.CTkFrame(panel_servidor)
+    cartir_header = ctk.CTkFrame(srv)
     cartir_header.pack(fill="x", padx=10, pady=(0, 10))
     cartir_id_var      = tk.StringVar(value="-")
     cartir_created_var = tk.StringVar(value="-")
@@ -193,160 +155,176 @@ def build_cartir_tab(
     for col in (1, 3, 5):
         cartir_header.grid_columnconfigure(col, weight=1)
 
-    ctk.CTkLabel(cartir_header, text="CartirId:",  font=("Arial", 12, "bold")).grid(row=0, column=0, sticky="w", padx=(0,6))
+    ctk.CTkLabel(cartir_header, text="CartirId:",  font=theme.font(12, bold=True)).grid(row=0, column=0, sticky="w", padx=(0,6))
     ctk.CTkLabel(cartir_header, textvariable=cartir_id_var).grid(row=0, column=1, sticky="we", padx=(0,20))
-    ctk.CTkLabel(cartir_header, text="CreatedAt:", font=("Arial", 12, "bold")).grid(row=0, column=2, sticky="w", padx=(0,6))
+    ctk.CTkLabel(cartir_header, text="CreatedAt:", font=theme.font(12, bold=True)).grid(row=0, column=2, sticky="w", padx=(0,6))
     ctk.CTkLabel(cartir_header, textvariable=cartir_created_var).grid(row=0, column=3, sticky="we", padx=(0,20))
-    ctk.CTkLabel(cartir_header, text="UpdatedAt:", font=("Arial", 12, "bold")).grid(row=0, column=4, sticky="w", padx=(0,6))
+    ctk.CTkLabel(cartir_header, text="UpdatedAt:", font=theme.font(12, bold=True)).grid(row=0, column=4, sticky="w", padx=(0,6))
     ctk.CTkLabel(cartir_header, textvariable=cartir_updated_var).grid(row=0, column=5, sticky="we")
 
     # Resumen Macro/Calle (texto)
     resumen_text = tk.Text(
-        panel_servidor,
+        srv,
         wrap="word",
-        bg="#1a1a1a",
-        fg="white",
+        bg=theme.BG_DARK,
+        fg=theme.FG_TEXT,
         borderwidth=0,
         highlightthickness=0,
     )
     resumen_text.pack(fill="x", padx=10, pady=(0, 10))
 
     # ================== PANEL: EQUIPOS ==================
-    ctk.CTkLabel(panel_equipos, text="Sincronización de Datos", font=("Arial", 14, "bold"))\
+    ctk.CTkLabel(eqp, text="Sincronización de Datos", font=theme.FONT_SUBTITLE())\
         .pack(anchor="w", padx=10, pady=(10, 6))
 
-    frame_sync = ctk.CTkFrame(panel_equipos)
+    frame_sync = ctk.CTkFrame(eqp)
     frame_sync.pack(fill="x", padx=10, pady=(0, 10))
 
+    # Indicadores de la barra de acciones: estado + progreso + cancelar.
+    # Antes no habia ninguno: el operador no sabia si el proceso avanzaba.
+    estado_var = ctk.StringVar(value="")
+    _tarea_actual = {"ref": None}
+
+    barra_estado = ctk.CTkFrame(eqp, fg_color="transparent")
+    barra_estado.pack(fill="x", padx=10, pady=(0, 6))
+    barra_estado.grid_columnconfigure(1, weight=1)
+
+    progreso = ctk.CTkProgressBar(barra_estado, width=theme.px(140))
+    progreso.grid(row=0, column=0, sticky="w", padx=(0, theme.GAP()))
+    progreso.grid_remove()
+
+    ctk.CTkLabel(barra_estado, textvariable=estado_var, anchor="w",
+                 font=theme.FONT_SMALL()).grid(row=0, column=1, sticky="ew")
+
+    def _cancelar():
+        ref = _tarea_actual["ref"]
+        if ref is not None and ref.viva():
+            estado_var.set("Cancelando…")
+            ref.cancelar()
+
+    btn_cancelar = ctk.CTkButton(barra_estado, text="Cancelar", width=theme.px(90),
+                                 fg_color="transparent", border_width=1,
+                                 font=theme.FONT_SMALL(), command=_cancelar)
+    btn_cancelar.grid(row=0, column=2, sticky="e")
+    btn_cancelar.grid_remove()
+
+    def _refrescar_paneles():
+        _mostrar_listado_actual(
+            label_actualizados_fecha,
+            text_equipos_actualizados,
+            text_equipos_faltantes,
+            all_equipment_names,
+        )
+
+    # ---------------------------- Sincronizar (Cartir + Tasks) --------------
     def _insertar_y_sincronizar():
-        """Botón único: Insertar Cartir + Sincronizar Tasks + actualizar listado_actual.txt (por nombre de equipo)."""
         ip = get_selected_ip_cb()
         if not ip:
             messagebox.showerror("Error", "Seleccione una máquina válida (combobox superior).")
             return
 
-        # Tomar nombre limpio del equipo desde el combo si está disponible
         equipo_nombre = None
-        try:
-            # Si tu main.py ya pasa solo el nombre: "LE001"
-            if 'get_selected_combo_text_cb' in locals() and callable(get_selected_combo_text_cb):
-                raw = get_selected_combo_text_cb() or ""
-                equipo_nombre = raw.split(" - ")[0].strip() if " - " in raw else raw.strip()
-        except Exception:
-            equipo_nombre = None  # no bloqueamos la sync por esto
+        if callable(get_selected_combo_text_cb):
+            raw = get_selected_combo_text_cb() or ""
+            equipo_nombre = raw.split(" - ")[0].strip() if " - " in raw else raw.strip()
 
-        try:
-            # 1) Insertar Cartir (si hay datos)
+        def _trabajo():
+            """Corre en un hilo: consultas al servidor y escritura en el equipo."""
+            tarea.informar(eqp, estado_var, "Leyendo Cartir del servidor…")
             df_cartir_local = obtener_datos_cartir_local()
+
             if df_cartir_local is None or df_cartir_local.empty:
-                messagebox.showwarning("Advertencia", "No hay datos de Cartir para insertar.")
-            else:
-                ok_c = insertar_cartirs_remoto(ip, df_cartir_local)
-                if not ok_c:
-                    messagebox.showerror("Cartir", "Error insertando Cartir en remoto.")
-                    return  # si falla Cartir, no seguimos
+                return {"aviso": "No hay datos de Cartir para insertar."}
 
-            # 2) Sincronizar Tasks (eliminar + insertar)
-            ok_t = sincronizar_tasks(ip)
-            if not ok_t:
-                messagebox.showerror("Tasks", "Error durante la sincronización de Tasks.")
-                return
+            tarea.informar(eqp, estado_var, "Insertando Cartir en el equipo…")
+            if not insertar_cartirs_remoto(ip, df_cartir_local):
+                raise RuntimeError("Error insertando Cartir en el equipo remoto.")
 
-            # 3) Si todo salió bien: escribir/actualizar listado_actual.txt con el NOMBRE del equipo
+            tarea.informar(eqp, estado_var, "Sincronizando Tasks…")
+            if not sincronizar_tasks(ip):
+                raise RuntimeError("Error durante la sincronización de Tasks.")
+
             if equipo_nombre:
-                import os
-                path = r"C:\Users\admalex\Desktop\app\listado_actual.txt"
+                tarea.informar(eqp, estado_var, "Actualizando listado…")
+                eq.agregar_equipo(equipo_nombre)
+            return {"ok": True}
 
-                existentes: set[str] = set()
-                if os.path.exists(path):
-                    with open(path, "r", encoding="utf-8") as f:
-                        lineas = f.readlines()
-                    if len(lineas) >= 2:
-                        existentes = set([x for x in lineas[1].strip().split("-") if x])
+        def _al_terminar(resultado, error):
+            btn_cancelar.grid_remove()
+            _tarea_actual["ref"] = None
+            _refrescar_paneles()
+            if error is not None:
+                messagebox.showerror("Sincronización", str(error))
+            elif resultado and resultado.get("aviso"):
+                messagebox.showwarning("Advertencia", resultado["aviso"])
+            else:
+                messagebox.showinfo("OK", "Sincronización completa (Cartir + Tasks).")
 
-                existentes.add(equipo_nombre)
+        _tarea_actual["ref"] = tarea.ejecutar(
+            eqp, _trabajo, _al_terminar,
+            controles=(btn_sync, btn_exe),
+            estado=estado_var, progreso=progreso,
+            texto_ocupado="Sincronizando…",
+        )
 
-                with open(path, "w", encoding="utf-8") as f:
-                    f.write(f"Ejecutado: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
-                    f.write("-".join(sorted(existentes)))
-
-            # 4) Refrescar panel de listados (Actualizados + Faltantes)
-            _mostrar_listado_actual(
-                label_actualizados_fecha,
-                text_equipos_actualizados,
-                text_equipos_faltantes,  # usa all_equipment_names para calcular faltantes
-                all_equipment_names,
-            )
-
-            messagebox.showinfo("OK", "Sincronización completa (Cartir + Tasks).")
-
-        except Exception as e:
-            messagebox.showerror("Error", f"Error en la sincronización: {e}")
-
-
-    ctk.CTkButton(
+    btn_sync = ctk.CTkButton(
         frame_sync, text="Sincronizar (Cartir + Tasks)", command=_insertar_y_sincronizar
-    ).pack(side="left", padx=10, pady=10)
+    )
+    btn_sync.pack(side="left", padx=10, pady=10)
 
-
+    # ---------------------------- Actualizar Equipos (EXE) ------------------
     def _actualizar_equipos_externo():
-        """Ejecuta EXE externo y mergea equipos_completados.txt → listado_actual.txt."""
-        import subprocess
-        import logging
-        import os
+        """
+        Lanza el proceso externo en segundo plano.
 
-        try:
-            exe_path = r"C:\Users\admalex\Desktop\app\CARTIR_NightShift.exe"
-            completados_path = r"C:\Users\admalex\Desktop\app\equipos_completados.txt"
-            listado_actual_path = r"C:\Users\admalex\Desktop\app\listado_actual.txt"
-
-            subprocess.run([exe_path], check=True)
-
-            # Merge
-            nuevos = set()
-            if os.path.exists(completados_path):
-                with open(completados_path, "r", encoding="utf-8") as f:
-                    lineas = [l.strip() for l in f.readlines() if l.strip()]
-                if lineas:
-                    nuevos = set(lineas[-1].split("-"))
-
-            existentes = set()
-            if os.path.exists(listado_actual_path):
-                with open(listado_actual_path, "r", encoding="utf-8") as f:
-                    lineas = f.readlines()
-                if len(lineas) >= 2:
-                    existentes = set([x for x in lineas[1].strip().split("-") if x])
-
-            union = sorted(existentes.union(nuevos))
-            with open(listado_actual_path, "w", encoding="utf-8") as f:
-                f.write(f"Ejecutado: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
-                f.write("-".join(union))
-
-            _mostrar_listado_actual(
-                label_actualizados_fecha,
-                text_equipos_actualizados,
-                text_equipos_faltantes,
-                all_equipment_names,
+        Antes se llamaba a subprocess.run(..., check=True) dentro del command
+        del boton: eso bloquea el mainloop de Tk durante TODO lo que tarde el
+        ejecutable, la ventana deja de repintarse y Windows la marca como
+        "No responde". Ademas no habia limite de tiempo (un equipo que no
+        respondia congelaba la aplicacion indefinidamente), ni forma de
+        cancelar, ni de saber por que habia fallado.
+        """
+        def _trabajo(cancelar):
+            return eq.ejecutar_actualizacion_equipos(
+                cancelar=cancelar,
+                on_progreso=lambda txt: tarea.informar(eqp, estado_var, txt[:120]),
             )
-            messagebox.showinfo("Éxito", "Equipos actualizados correctamente.")
 
-        except Exception as e:
-            logging.error(f"Error al actualizar equipos: {e}")
-            messagebox.showerror("Error", f"Ocurrió un error al actualizar equipos: {e}")
+        def _al_terminar(resultado, error):
+            btn_cancelar.grid_remove()
+            _tarea_actual["ref"] = None
+            _refrescar_paneles()
+            if isinstance(error, eq.Cancelado):
+                messagebox.showinfo("Cancelado", str(error))
+            elif error is not None:
+                logging.error("Actualizar equipos: %s", error)
+                messagebox.showerror("Actualizar equipos", str(error))
+            else:
+                n = len(resultado or ())
+                messagebox.showinfo("Éxito", f"Equipos actualizados correctamente ({n} en el listado).")
 
+        btn_cancelar.grid()
+        _tarea_actual["ref"] = tarea.ejecutar(
+            eqp, _trabajo, _al_terminar,
+            controles=(btn_sync, btn_exe),
+            estado=estado_var, progreso=progreso,
+            texto_ocupado="Ejecutando actualización de equipos…",
+            pasar_cancelacion=True,
+        )
 
-    ctk.CTkButton(
+    btn_exe = ctk.CTkButton(
         frame_sync, text="Actualizar Equipos (EXE)", command=_actualizar_equipos_externo
-    ).pack(side="left", padx=10, pady=10)
+    )
+    btn_exe.pack(side="left", padx=10, pady=10)
 
     # --- Equipos Actualizados ---
-    frame_equipos_actualizados = ctk.CTkFrame(panel_equipos)
+    frame_equipos_actualizados = ctk.CTkFrame(eqp)
     frame_equipos_actualizados.pack(pady=10, padx=10, fill="both", expand=False)
 
     ctk.CTkLabel(
         frame_equipos_actualizados,
         text="Equipos Actualizados",
-        font=("Arial", 14, "bold"),
+        font=theme.FONT_SUBTITLE(),
     ).pack(anchor="w", padx=10, pady=(5, 0))
 
     label_actualizados_fecha = ctk.CTkLabel(
@@ -379,13 +357,13 @@ def build_cartir_tab(
     ).pack(pady=5)
 
     # --- Equipos Faltantes (opcional) ---
-    frame_equipos_faltantes = ctk.CTkFrame(panel_equipos)
+    frame_equipos_faltantes = ctk.CTkFrame(eqp)
     frame_equipos_faltantes.pack(pady=10, padx=10, fill="both", expand=False)
 
     ctk.CTkLabel(
         frame_equipos_faltantes,
         text="Equipos Faltantes",
-        font=("Arial", 14, "bold"),
+        font=theme.FONT_SUBTITLE(),
     ).pack(anchor="w", padx=10, pady=(5, 0))
 
     text_equipos_faltantes = tk.Text(
@@ -403,34 +381,34 @@ def build_cartir_tab(
     )
 
     # ================== PANEL: INFORME ==================
-    ctk.CTkLabel(panel_informe, text="Informe Cartir del Día", font=("Arial", 16, "bold"))\
+    ctk.CTkLabel(inf, text="Informe Cartir del Día", font=theme.FONT_TITLE())\
         .pack(pady=10)
 
-    frame_inf = ctk.CTkFrame(panel_informe)
+    frame_inf = ctk.CTkFrame(inf)
     frame_inf.pack(fill="both", expand=True, padx=10, pady=(0, 10))
 
     # --- Cartir del día ---
-    ctk.CTkLabel(frame_inf, text="Cartir del día", font=("Arial", 13, "bold")).pack(anchor="w")
+    ctk.CTkLabel(frame_inf, text="Cartir del día", font=theme.FONT_SECTION()).pack(anchor="w")
     tree1 = ttk.Treeview(frame_inf, show="headings", height=2)
     tree1.pack(fill="x", pady=(2, 8))
 
     # --- Resumen por turno ---
-    ctk.CTkLabel(frame_inf, text="Resumen por turno", font=("Arial", 13, "bold")).pack(anchor="w")
+    ctk.CTkLabel(frame_inf, text="Resumen por turno", font=theme.FONT_SECTION()).pack(anchor="w")
     tree2 = ttk.Treeview(frame_inf, show="headings", height=3)
     tree2.pack(fill="x", pady=(2, 8))
 
     # --- Total por macro (tabla) ---
-    ctk.CTkLabel(frame_inf, text="Total por macro", font=("Arial", 13, "bold")).pack(anchor="w", pady=(4, 0))
+    ctk.CTkLabel(frame_inf, text="Total por macro", font=theme.FONT_SECTION()).pack(anchor="w", pady=(4, 0))
     tree_macro = ttk.Treeview(
         frame_inf, columns=["Macro", "Total PailQuantity"], show="headings", height=4
     )
     for col in ["Macro", "Total PailQuantity"]:
         tree_macro.heading(col, text=col)
-        tree_macro.column(col, anchor="center", width=160)
+    theme.stretch_columns(tree_macro, ["Macro", "Total PailQuantity"], base_width=160)
     tree_macro.pack(fill="x", pady=(2, 6))
 
     # --------- Detalle de Tasks (filtros) solo en INFORME ---------
-    ctk.CTkLabel(frame_inf, text="Detalle de Tasks", font=("Arial", 13, "bold")).pack(anchor="w", pady=(6, 2))
+    ctk.CTkLabel(frame_inf, text="Detalle de Tasks", font=theme.FONT_SECTION()).pack(anchor="w", pady=(6, 2))
 
     filtros_det = ctk.CTkFrame(frame_inf)
     filtros_det.pack(fill="x", pady=(0, 4))
@@ -452,7 +430,8 @@ def build_cartir_tab(
     tree_det = ttk.Treeview(container_det, columns=det_cols, show="headings")
     for c in det_cols:
         tree_det.heading(c, text=c)
-        tree_det.column(c, anchor="center", width=130 if c != "Calle" else 180)
+    theme.stretch_columns(tree_det, det_cols, base_width=130)
+    tree_det.column("Calle", width=theme.px(180), minwidth=theme.px(80), stretch=True)
     sy_det = ttk.Scrollbar(container_det, orient="vertical", command=tree_det.yview)
     sx_det = ttk.Scrollbar(container_det, orient="horizontal", command=tree_det.xview)
     tree_det.configure(yscrollcommand=sy_det.set, xscrollcommand=sx_det.set)
@@ -591,8 +570,8 @@ def build_cartir_tab(
                 resumen_text.insert(tk.END, "\n")
                 line_count += 1
 
-            resumen_text.tag_configure("macro", font=("Arial", 13, "bold"), foreground="lightblue")
-            resumen_text.tag_configure("calle", font=("Arial", 11, "bold"), foreground="white")
+            resumen_text.tag_configure("macro", font=theme.FONT_SECTION(), foreground="lightblue")
+            resumen_text.tag_configure("calle", font=theme.font(11, bold=True), foreground="white")
             resumen_text.configure(height=line_count + 1, state="disabled")
 
         # Refrescar informe completo (incluye detalle + totales)
@@ -609,7 +588,20 @@ def build_cartir_tab(
     ctk.CTkButton(toolbar, text="Actualizar Cartir", command=_actualizar_cartir_full)\
         .pack(side="left", padx=6)
 
-    # Vista inicial
+    # Vista inicial.
+    # La carga de datos se DIFIERE: antes se ejecutaban cuatro consultas al
+    # servidor antes de que la ventana llegara a dibujarse, y el usuario veia
+    # la aplicacion "colgada" durante todo ese tiempo. Ahora la ventana
+    # aparece primero y los datos llegan un instante despues.
     _activar("servidor")
-    _refresh_header_only()
-    _cargar_servidor()
+    turno_lbl.configure(text="Cargando datos del servidor…")
+
+    def _carga_inicial():
+        try:
+            _refresh_header_only()
+            _cargar_servidor()
+        except Exception as e:
+            logging.error("Carga inicial de Cartir: %s", e)
+            turno_lbl.configure(text="No se pudieron cargar los datos. Use «Actualizar Cartir».")
+
+    parent.after(350, _carga_inicial)

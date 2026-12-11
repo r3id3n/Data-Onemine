@@ -1,5 +1,6 @@
 from __future__ import annotations
-import logging, os
+import logging
+from functools import lru_cache
 from urllib.parse import quote_plus
 from sqlalchemy import create_engine
 
@@ -59,7 +60,16 @@ def get_raw_odbc_local() -> str:
     log.debug("Engine LOCAL %s:%s/%s", server, port, db)
     return odbc
 
+@lru_cache(maxsize=1)
 def get_engine_local():
+    """
+    Motor hacia el servidor local, creado UNA sola vez.
+
+    Antes cada llamada construia un create_engine nuevo: cada consulta abria
+    su propio pool y su propio inicio de sesion ODBC, y nunca se cerraban.
+    Solo el arranque de la aplicacion encadenaba siete de esos inicios de
+    sesion antes de dibujar la ventana.
+    """
     return _engine_from_odbc(get_raw_odbc_local())
 
 # --------- REMOTO (REMOTE_SQL_* / MTOnemineClient) ----------
@@ -75,13 +85,24 @@ def get_raw_odbc_remote(ip: str | None = None) -> str:
     log.debug("Engine REMOTE %s:%s/%s", server, port, db)
     return odbc
 
+@lru_cache(maxsize=8)
 def get_engine_remote(ip: str | None = None):
+    """Motor hacia un equipo remoto. Se cachean los ultimos 8 equipos."""
     return _engine_from_odbc(get_raw_odbc_remote(ip))
 
 # Alias legacy (si en alguna parte usan get_engine):
 def get_engine():
-    """Compat: engine LOCAL."""
+    """Compat: engine LOCAL (cacheado)."""
     return get_engine_local()
+
+
+def reset_engines() -> None:
+    """Descarta los motores cacheados (util si cambia la configuracion)."""
+    for fn in (get_engine_local, get_engine_remote):
+        try:
+            fn.cache_clear()
+        except Exception:
+            pass
 
 __all__ = [
     "get_engine_local",

@@ -1,7 +1,7 @@
 from __future__ import annotations
 import logging
 import time
-from typing import Optional, Sequence, Tuple
+from typing import Optional, Sequence
 
 import pandas as pd
 import pyodbc

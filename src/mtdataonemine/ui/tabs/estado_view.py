@@ -3,105 +3,192 @@ import tkinter as tk
 import customtkinter as ctk
 from tkinter import ttk, messagebox
 
-# Necesitas tkcalendar en tus deps
-from tkcalendar import DateEntry
 import pandas as pd
 
 from mtdataonemine.services.estado_service import (
     obtener_estado, filtrar_estado, exportar_estado_excel,
     obtener_machine_status, exportar_machine_status_excel,
 )
+from mtdataonemine.ui import theme
+from mtdataonemine.ui.components.scroll import scrollable_page
+
+COLS_ESTADO = ["LHD", "Operator", "Status", "Cambio", "CreatedAt"]
+
+
+def _tabla(parent, columns: list[str] | None, pad: int, gap: int):
+    """Crea un Treeview con scrollbars dentro de un contenedor que se estira."""
+    cont = tk.Frame(parent, bg=theme.BG_DARK)
+    cont.grid_rowconfigure(0, weight=1)
+    cont.grid_columnconfigure(0, weight=1)
+
+    tree = ttk.Treeview(cont, columns=columns or [], show="headings")
+    sy = ttk.Scrollbar(cont, orient="vertical", command=tree.yview)
+    sx = ttk.Scrollbar(cont, orient="horizontal", command=tree.xview)
+    tree.configure(yscrollcommand=sy.set, xscrollcommand=sx.set)
+    tree.grid(row=0, column=0, sticky="nsew")
+    sy.grid(row=0, column=1, sticky="ns")
+    sx.grid(row=1, column=0, sticky="ew")
+
+    if columns:
+        for c in columns:
+            tree.heading(c, text=c)
+        theme.stretch_columns(tree, columns, base_width=150)
+    return cont, tree
+
 
 def build_estado_tab(parent: ctk.CTkFrame, get_selected_ip_cb):
     """Tab 'Estado' con subpaneles: Estado Select y Machine Status."""
     estado_df: pd.DataFrame | None = pd.DataFrame()
     machine_df: pd.DataFrame | None = pd.DataFrame()
 
-    cont = ctk.CTkFrame(parent); cont.pack(fill="both", expand=True, padx=10, pady=10)
+    pad, gap = theme.PAD_X(), theme.GAP()
+
+    parent.grid_rowconfigure(0, weight=1)
+    parent.grid_columnconfigure(0, weight=1)
+
+    cont = ctk.CTkFrame(parent)
+    cont.grid(row=0, column=0, sticky="nsew", padx=pad, pady=pad)
+    cont.grid_rowconfigure(0, weight=1)
+    cont.grid_columnconfigure(0, weight=0, minsize=theme.px(180))
+    cont.grid_columnconfigure(1, weight=1)
 
     # ----- Menú lateral -----
-    left = ctk.CTkFrame(cont, width=200); left.pack(side="left", fill="y", padx=10, pady=10)
-    ctk.CTkLabel(left, text="Menú", font=("Arial", 16, "bold")).pack(pady=5)
+    left = ctk.CTkFrame(cont, width=theme.px(180))
+    left.grid(row=0, column=0, sticky="ns", padx=(gap, gap), pady=gap)
+    ctk.CTkLabel(left, text="Menú", font=theme.FONT_TITLE()).pack(pady=(gap, pad))
 
-    right = ctk.CTkFrame(cont); right.pack(side="left", fill="both", expand=True, padx=10, pady=10)
+    right = ctk.CTkFrame(cont)
+    right.grid(row=0, column=1, sticky="nsew", padx=(0, gap), pady=gap)
+    right.grid_rowconfigure(0, weight=1)
+    right.grid_columnconfigure(0, weight=1)
 
-    panel_estado   = ctk.CTkFrame(right)
-    panel_machine  = ctk.CTkFrame(right)
+    panel_estado = ctk.CTkFrame(right)
+    panel_machine = ctk.CTkFrame(right)
+    for p in (panel_estado, panel_machine):
+        p.grid(row=0, column=0, sticky="nsew")
+        p.grid_columnconfigure(0, weight=1)
+
+    # Contenido de cada panel dentro de un area con scroll vertical.
+    est = scrollable_page(panel_estado)
+    mach = scrollable_page(panel_machine)
+    est.grid_columnconfigure(0, weight=1)
+    mach.grid_columnconfigure(0, weight=1)
+
     botones: dict[str, ctk.CTkButton] = {}
 
     def _activar(nombre: str):
-        for w in (panel_estado, panel_machine):
-            w.pack_forget()
-        for b in botones.values():
-            b.configure(fg_color="transparent")
-        botones[nombre].configure(fg_color=("#3B82F6", "#1E40AF"))
-        (panel_estado if nombre == "estado" else panel_machine).pack(fill="both", expand=True)
+        (panel_estado if nombre == "estado" else panel_machine).tkraise()
+        for key, b in botones.items():
+            b.configure(fg_color="transparent" if key != nombre else theme.BTN_ACTIVE)
 
-    def _add_btn(key, text, cb):
-        btn = ctk.CTkButton(left, text=text, command=cb); btn.pack(fill="x", pady=5)
+    def _add_btn(key, text):
+        btn = ctk.CTkButton(left, text=text, command=lambda: _activar(key))
+        btn.pack(fill="x", padx=gap, pady=gap // 2 or 2)
         botones[key] = btn
 
-    _add_btn("estado",  "Estado Select",   lambda: _activar("estado"))
-    _add_btn("machine", "Máquina Status",  lambda: _activar("machine"))
+    _add_btn("estado", "Estado Select")
+    _add_btn("machine", "Máquina Status")
 
     # ==================== PANEL: ESTADO ====================
-    # Parámetros
-    p1 = ctk.CTkFrame(panel_estado); p1.pack(fill="x", padx=10, pady=(10, 6))
-    ctk.CTkLabel(p1, text="Consulta de Estado", font=("Arial", 14, "bold")).pack(anchor="w", padx=10)
+    est.grid_rowconfigure(2, weight=1)
 
-    fecha_ini = DateEntry(p1, width=12);  fecha_ini.pack(side="left", padx=5)
-    hora_ini_var = ctk.StringVar(value="00:00"); ctk.CTkEntry(p1, textvariable=hora_ini_var, width=70).pack(side="left", padx=5)
+    p1 = ctk.CTkFrame(est)
+    p1.grid(row=0, column=0, sticky="ew", padx=pad, pady=(pad, gap))
+    p1.grid_columnconfigure(5, weight=1)
 
-    fecha_fin = DateEntry(p1, width=12);  fecha_fin.pack(side="left", padx=5)
-    hora_fin_var = ctk.StringVar(value="23:59"); ctk.CTkEntry(p1, textvariable=hora_fin_var, width=70).pack(side="left", padx=5)
+    ctk.CTkLabel(p1, text="Consulta de Estado", font=theme.FONT_SUBTITLE())\
+        .grid(row=0, column=0, columnspan=6, sticky="w", padx=pad, pady=(gap, 2))
+
+    fecha_ini = theme.date_entry(p1)
+    fecha_ini.grid(row=1, column=0, sticky="w", padx=(pad, 4), pady=gap)
+    hora_ini_var = ctk.StringVar(value="00:00")
+    ctk.CTkEntry(p1, textvariable=hora_ini_var, width=theme.px(70))\
+        .grid(row=1, column=1, sticky="w", padx=(0, pad))
+
+    fecha_fin = theme.date_entry(p1)
+    fecha_fin.grid(row=1, column=2, sticky="w", padx=(0, 4))
+    hora_fin_var = ctk.StringVar(value="23:59")
+    ctk.CTkEntry(p1, textvariable=hora_fin_var, width=theme.px(70))\
+        .grid(row=1, column=3, sticky="w", padx=(0, pad))
 
     def _cargar_estado():
         nonlocal estado_df
         try:
-            estado_df = obtener_estado(fecha_ini.get_date(), hora_ini_var.get(), fecha_fin.get_date(), hora_fin_var.get())
+            estado_df = obtener_estado(fecha_ini.get_date(), hora_ini_var.get(),
+                                       fecha_fin.get_date(), hora_fin_var.get())
             _aplicar_filtro()
         except Exception as e:
             messagebox.showerror("Error", f"Error ejecutando consulta Estado: {e}")
 
-    ctk.CTkButton(p1, text="Obtener Datos", command=_cargar_estado).pack(side="left", padx=10)
+    acciones_est = ctk.CTkFrame(p1, fg_color="transparent")
+    acciones_est.grid(row=1, column=4, sticky="w", padx=(0, pad))
+    ctk.CTkButton(acciones_est, text="Consultar", width=theme.px(110), command=_cargar_estado)\
+        .pack(side="left", padx=(0, gap))
+    ctk.CTkButton(acciones_est, text="Exportar a Excel", width=theme.px(140),
+                  command=lambda: _exportar_estado()).pack(side="left")
 
     # Filtros
-    p2 = ctk.CTkFrame(panel_estado); p2.pack(fill="x", padx=10, pady=(0, 6))
-    lhd_var = ctk.StringVar(); op_var = ctk.StringVar()
-    ctk.CTkLabel(p2, text="LHD:").pack(side="left", padx=(10, 2))
-    ctk.CTkEntry(p2, textvariable=lhd_var, width=120).pack(side="left", padx=5)
-    ctk.CTkLabel(p2, text="Operador:").pack(side="left", padx=(10, 2))
-    ctk.CTkEntry(p2, textvariable=op_var, width=150).pack(side="left", padx=5)
+    p2 = ctk.CTkFrame(est)
+    p2.grid(row=1, column=0, sticky="ew", padx=pad, pady=(0, gap))
+    p2.grid_columnconfigure(1, weight=1)
+    p2.grid_columnconfigure(3, weight=1)
+
+    lhd_var = ctk.StringVar()
+    op_var = ctk.StringVar()
+
+    ctk.CTkLabel(p2, text="LHD:", font=theme.FONT_TEXT())\
+        .grid(row=0, column=0, sticky="w", padx=(pad, 4), pady=gap)
+    e_lhd = ctk.CTkEntry(p2, textvariable=lhd_var)
+    e_lhd.grid(row=0, column=1, sticky="ew", padx=(0, pad))
+
+    ctk.CTkLabel(p2, text="Operador:", font=theme.FONT_TEXT())\
+        .grid(row=0, column=2, sticky="w", padx=(pad, 4))
+    e_op = ctk.CTkEntry(p2, textvariable=op_var)
+    e_op.grid(row=0, column=3, sticky="ew", padx=(0, pad))
 
     def _aplicar_filtro():
         tree.delete(*tree.get_children())
         if estado_df is None or estado_df.empty:
+            contador_var.set("Filas: 0")
             return
         df = filtrar_estado(estado_df, lhd_var.get(), op_var.get())
-        for _, row in df.iterrows():
-            tree.insert("", "end", values=[row.get(c,"") for c in cols])
+        cols_presentes = [c for c in COLS_ESTADO if c in df.columns]
+        for row in df[cols_presentes].itertuples(index=False):
+            valores = dict(zip(cols_presentes, row))
+            tree.insert("", "end", values=[valores.get(c, "") for c in COLS_ESTADO])
+        contador_var.set(f"Filas: {len(df)}")
 
     def _limpiar_filtro():
-        lhd_var.set(""); op_var.set(""); _aplicar_filtro()
+        lhd_var.set("")
+        op_var.set("")
+        _aplicar_filtro()
 
-    ctk.CTkButton(p2, text="Filtrar", command=_aplicar_filtro).pack(side="left", padx=10)
-    ctk.CTkButton(p2, text="Limpiar", command=_limpiar_filtro).pack(side="left", padx=6)
+    e_lhd.bind("<Return>", lambda _e: _aplicar_filtro())
+    e_op.bind("<Return>", lambda _e: _aplicar_filtro())
+
+    ctk.CTkButton(p2, text="Filtrar", width=theme.px(110), command=_aplicar_filtro)\
+        .grid(row=0, column=4, sticky="w", padx=(0, gap))
+    ctk.CTkButton(p2, text="Limpiar", width=theme.px(110), command=_limpiar_filtro)\
+        .grid(row=0, column=5, sticky="w", padx=(0, pad))
 
     # Resultados + exportar
-    p3 = ctk.CTkFrame(panel_estado); p3.pack(fill="both", expand=True, padx=10, pady=(6, 10))
-    ctk.CTkLabel(p3, text="Resultados Estado", font=("Arial", 14, "bold")).pack(anchor="w", padx=10, pady=5)
+    p3 = ctk.CTkFrame(est)
+    p3.grid(row=2, column=0, sticky="nsew", padx=pad, pady=(0, pad))
+    p3.grid_rowconfigure(1, weight=1)
+    p3.grid_columnconfigure(0, weight=1)
 
-    cols = ["LHD", "Operator", "Status", "Cambio", "CreatedAt"]
-    container = tk.Frame(p3); container.pack(fill="both", expand=True)
-    sy = ttk.Scrollbar(container, orient="vertical"); sx = ttk.Scrollbar(container, orient="horizontal")
-    sy.pack(side="right", fill="y"); sx.pack(side="bottom", fill="x")
-    tree = ttk.Treeview(container, columns=cols, show="headings", yscrollcommand=sy.set, xscrollcommand=sx.set)
-    sy.config(command=tree.yview); sx.config(command=tree.xview)
+    ctk.CTkLabel(p3, text="Resultados Estado", font=theme.FONT_SUBTITLE())\
+        .grid(row=0, column=0, sticky="w", padx=pad, pady=(gap, 2))
 
-    for c in cols:
-        tree.heading(c, text=c)
-        tree.column(c, anchor="center", width=150)
-    tree.pack(side="left", fill="both", expand=True)
+    container, tree = _tabla(p3, COLS_ESTADO, pad, gap)
+    container.grid(row=1, column=0, sticky="nsew", padx=pad, pady=(0, gap))
+
+    foot1 = ctk.CTkFrame(p3, fg_color="transparent")
+    foot1.grid(row=2, column=0, sticky="ew", padx=pad, pady=(0, gap))
+    foot1.grid_columnconfigure(0, weight=1)
+    contador_var = ctk.StringVar(value="Filas: 0")
+    ctk.CTkLabel(foot1, textvariable=contador_var, font=theme.FONT_SMALL())\
+        .grid(row=0, column=0, sticky="w")
 
     def _exportar_estado():
         try:
@@ -113,16 +200,29 @@ def build_estado_tab(parent: ctk.CTkFrame, get_selected_ip_cb):
         except Exception as e:
             messagebox.showerror("Error", f"No se pudo exportar Estado: {e}")
 
-    ctk.CTkButton(p3, text="Exportar a Excel", command=_exportar_estado).pack(anchor="e", padx=10, pady=6)
+
 
     # ==================== PANEL: MACHINE STATUS ====================
-    q1 = ctk.CTkFrame(panel_machine); q1.pack(fill="x", padx=10, pady=(10, 6))
-    ctk.CTkLabel(q1, text="Consulta de Estado Máquina", font=("Arial", 14, "bold")).pack(anchor="w", padx=10)
+    mach.grid_rowconfigure(1, weight=1)
 
-    ms_ini = DateEntry(q1, width=12); ms_ini.pack(side="left", padx=5)
-    ms_hh_ini = ctk.StringVar(value="00:00"); ctk.CTkEntry(q1, textvariable=ms_hh_ini, width=70).pack(side="left", padx=5)
-    ms_fin = DateEntry(q1, width=12); ms_fin.pack(side="left", padx=5)
-    ms_hh_fin = ctk.StringVar(value="23:59"); ctk.CTkEntry(q1, textvariable=ms_hh_fin, width=70).pack(side="left", padx=5)
+    q1 = ctk.CTkFrame(mach)
+    q1.grid(row=0, column=0, sticky="ew", padx=pad, pady=(pad, gap))
+    q1.grid_columnconfigure(5, weight=1)
+
+    ctk.CTkLabel(q1, text="Consulta de Estado Máquina", font=theme.FONT_SUBTITLE())\
+        .grid(row=0, column=0, columnspan=6, sticky="w", padx=pad, pady=(gap, 2))
+
+    ms_ini = theme.date_entry(q1)
+    ms_ini.grid(row=1, column=0, sticky="w", padx=(pad, 4), pady=gap)
+    ms_hh_ini = ctk.StringVar(value="00:00")
+    ctk.CTkEntry(q1, textvariable=ms_hh_ini, width=theme.px(70))\
+        .grid(row=1, column=1, sticky="w", padx=(0, pad))
+
+    ms_fin = theme.date_entry(q1)
+    ms_fin.grid(row=1, column=2, sticky="w", padx=(0, 4))
+    ms_hh_fin = ctk.StringVar(value="23:59")
+    ctk.CTkEntry(q1, textvariable=ms_hh_fin, width=theme.px(70))\
+        .grid(row=1, column=3, sticky="w", padx=(0, pad))
 
     def _cargar_machine():
         nonlocal machine_df
@@ -131,35 +231,41 @@ def build_estado_tab(parent: ctk.CTkFrame, get_selected_ip_cb):
             messagebox.showerror("Error", "Seleccione un equipo válido (combo superior).")
             return
         try:
-            machine_df = obtener_machine_status(ip, ms_ini.get_date(), ms_hh_ini.get(), ms_fin.get_date(), ms_hh_fin.get())
+            machine_df = obtener_machine_status(ip, ms_ini.get_date(), ms_hh_ini.get(),
+                                                ms_fin.get_date(), ms_hh_fin.get())
             _mostrar_machine()
         except Exception as e:
             messagebox.showerror("Error", f"Error consultando MachineStatusLog: {e}")
 
-    ctk.CTkButton(q1, text="Obtener Datos", command=_cargar_machine).pack(side="left", padx=10)
+    acciones_ms = ctk.CTkFrame(q1, fg_color="transparent")
+    acciones_ms.grid(row=1, column=4, sticky="w", padx=(0, pad))
+    ctk.CTkButton(acciones_ms, text="Consultar", width=theme.px(110), command=_cargar_machine)\
+        .pack(side="left", padx=(0, gap))
+    ctk.CTkButton(acciones_ms, text="Exportar a Excel", width=theme.px(140),
+                  command=lambda: _exportar_machine()).pack(side="left")
 
-    q2 = ctk.CTkFrame(panel_machine); q2.pack(fill="both", expand=True, padx=10, pady=(6, 10))
-    ctk.CTkLabel(q2, text="Resultados Machine Status", font=("Arial", 14, "bold")).pack(anchor="w", padx=10, pady=5)
+    q2 = ctk.CTkFrame(mach)
+    q2.grid(row=1, column=0, sticky="nsew", padx=pad, pady=(0, pad))
+    q2.grid_rowconfigure(1, weight=1)
+    q2.grid_columnconfigure(0, weight=1)
 
-    container2 = tk.Frame(q2); container2.pack(fill="both", expand=True)
-    sy2 = ttk.Scrollbar(container2, orient="vertical"); sx2 = ttk.Scrollbar(container2, orient="horizontal")
-    sy2.pack(side="right", fill="y"); sx2.pack(side="bottom", fill="x")
-    tree2 = ttk.Treeview(container2, show="headings", yscrollcommand=sy2.set, xscrollcommand=sx2.set)
-    sy2.config(command=tree2.yview); sx2.config(command=tree2.xview)
-    tree2.pack(side="left", fill="both", expand=True)
+    ctk.CTkLabel(q2, text="Resultados Machine Status", font=theme.FONT_SUBTITLE())\
+        .grid(row=0, column=0, sticky="w", padx=pad, pady=(gap, 2))
+
+    container2, tree2 = _tabla(q2, None, pad, gap)
+    container2.grid(row=1, column=0, sticky="nsew", padx=pad, pady=(0, gap))
 
     def _mostrar_machine():
         tree2.delete(*tree2.get_children())
         if machine_df is None or machine_df.empty:
             return
-        # Ajustar columnas según DF
         cols2 = list(machine_df.columns)
         tree2["columns"] = cols2
         for c in cols2:
             tree2.heading(c, text=c)
-            tree2.column(c, anchor="center", width=150)
-        for _, row in machine_df.iterrows():
-            tree2.insert("", "end", values=[row.get(c, "") for c in cols2])
+        theme.stretch_columns(tree2, cols2, base_width=150)
+        for row in machine_df.itertuples(index=False):
+            tree2.insert("", "end", values=list(row))
 
     def _exportar_machine():
         try:
@@ -171,7 +277,6 @@ def build_estado_tab(parent: ctk.CTkFrame, get_selected_ip_cb):
         except Exception as e:
             messagebox.showerror("Error", f"No se pudo exportar Machine Status: {e}")
 
-    ctk.CTkButton(q2, text="Exportar a Excel", command=_exportar_machine).pack(anchor="e", padx=10, pady=6)
 
-    # Vista inicial
+
     _activar("estado")
