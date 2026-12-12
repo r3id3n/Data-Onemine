@@ -2,23 +2,82 @@
 """
 Piezas de layout reutilizables, escaladas segun theme.
 
-Este modulo estaba sin uso: cada vista repetia su propio menu lateral y su
-propia tabla. Queda aqui como base para unificar esas copias.
+El menu lateral de Cartir, Tag's, Estado y Comp. Ctlprod sale de aqui:
+antes cada vista tenia su propia copia, con anchos y margenes distintos.
+Las medidas son las de Tag's, que se tomo como referencia.
 """
 from __future__ import annotations
 
 import tkinter as tk
+from dataclasses import dataclass, field
 from tkinter import ttk
+from typing import Callable, Optional
 
 import customtkinter as ctk
 
 from mtdataonemine.ui import theme
+from mtdataonemine.ui.components.scroll import scrollable_page
+
+# Ancho fijo del menu lateral (px sin escalar). El marco no se encoge ni
+# crece con el texto de los botones: todas las pestañas lo ven igual.
+ANCHO_MENU = 170
 
 
-def build_left_menu_right_panel(parent: ctk.CTkFrame, left_width: int = 190):
+@dataclass
+class MenuLateral:
+    """Menu lateral + paginas apiladas a la derecha."""
+    menu: ctk.CTkFrame
+    contenido: ctk.CTkFrame
+    paginas: dict = field(default_factory=dict)     # clave -> frame donde construir la vista
+    botones: dict = field(default_factory=dict)     # clave -> CTkButton del menu
+    actual: Optional[str] = None
+    _marcos: dict = field(default_factory=dict)     # clave -> frame apilado (para tkraise)
+    _al_mostrar: Optional[Callable[[str], None]] = None
+
+    def mostrar(self, clave: str) -> None:
+        """Trae al frente la pagina y resalta su boton."""
+        self._marcos[clave].tkraise()
+        for k, b in self.botones.items():
+            b.configure(fg_color=theme.BTN_ACTIVE if k == clave else "transparent")
+        self.actual = clave
+        if self._al_mostrar is not None:
+            self._al_mostrar(clave)
+
+    def accion(self, texto: str, comando: Callable[[], None]) -> ctk.CTkButton:
+        """
+        Boton de accion arriba del menu, bajo el titulo y antes de la
+        navegacion (p. ej. 'Actualizar Cartir'): se usa a cada rato y debe
+        quedar a mano. El borde y el espacio extra lo distinguen de los
+        botones que cambian de pagina.
+        """
+        gap = theme.GAP()
+        btn = ctk.CTkButton(self.menu, text=texto, command=comando,
+                            fg_color="transparent", border_width=1,
+                            border_color=theme.BTN_ACTIVE)
+        primero = next(iter(self.botones.values()), None)
+        extra = {"before": primero} if primero is not None else {}
+        btn.pack(fill="x", padx=gap, pady=(0, theme.PAD_Y()), **extra)
+        return btn
+
+
+def menu_lateral(
+    parent: ctk.CTkFrame,
+    opciones: dict[str, str],
+    *,
+    inicial: Optional[str] = None,
+    scroll: bool = True,
+    al_mostrar: Optional[Callable[[str], None]] = None,
+) -> MenuLateral:
     """
-    Menu lateral fijo + panel derecho elastico, ambos con grid.
-    Devuelve (left, right).
+    Arma el menu lateral con las medidas de Tag's.
+
+    opciones   : {clave: texto del boton}, en el orden del menu.
+    inicial    : pagina visible al abrir (por defecto, la primera).
+    scroll     : cada pagina lleva su propia area con scroll vertical.
+    al_mostrar : se llama con la clave cada vez que se cambia de pagina
+                 (sirve para construir una pagina la primera vez que se abre).
+
+    Las vistas se construyen dentro de menu.paginas[clave].
     """
     pad, gap = theme.PAD_X(), theme.GAP()
 
@@ -28,11 +87,12 @@ def build_left_menu_right_panel(parent: ctk.CTkFrame, left_width: int = 190):
     container = ctk.CTkFrame(parent)
     container.grid(row=0, column=0, sticky="nsew")
     container.grid_rowconfigure(0, weight=1)
-    container.grid_columnconfigure(0, weight=0, minsize=theme.px(left_width))
+    container.grid_columnconfigure(0, weight=0, minsize=theme.px(ANCHO_MENU))
     container.grid_columnconfigure(1, weight=1)
 
-    left = ctk.CTkFrame(container, width=theme.px(left_width))
+    left = ctk.CTkFrame(container, width=theme.px(ANCHO_MENU))
     left.grid(row=0, column=0, sticky="ns", padx=(pad, gap), pady=pad)
+    left.pack_propagate(False)          # ancho fijo, no el de los botones
 
     right = ctk.CTkFrame(container)
     right.grid(row=0, column=1, sticky="nsew", padx=(0, pad), pady=pad)
@@ -40,37 +100,23 @@ def build_left_menu_right_panel(parent: ctk.CTkFrame, left_width: int = 190):
     right.grid_columnconfigure(0, weight=1)
 
     ctk.CTkLabel(left, text="Menú", font=theme.FONT_TITLE()).pack(pady=(gap, pad))
-    return left, right
 
+    m = MenuLateral(menu=left, contenido=right, _al_mostrar=al_mostrar)
+    for clave, texto in opciones.items():
+        marco = ctk.CTkFrame(right)
+        marco.grid(row=0, column=0, sticky="nsew")
+        marco.grid_rowconfigure(0, weight=1)
+        marco.grid_columnconfigure(0, weight=1)
+        m._marcos[clave] = marco
+        m.paginas[clave] = scrollable_page(marco) if scroll else marco
 
-def stacked_pages(right: ctk.CTkFrame, keys) -> dict[str, ctk.CTkFrame]:
-    """Paginas apiladas en la misma celda; se alternan con tkraise()."""
-    paginas: dict[str, ctk.CTkFrame] = {}
-    for key in keys:
-        pg = ctk.CTkFrame(right)
-        pg.grid(row=0, column=0, sticky="nsew")
-        pg.grid_rowconfigure(0, weight=1)
-        pg.grid_columnconfigure(0, weight=1)
-        paginas[key] = pg
-    return paginas
+        btn = ctk.CTkButton(left, text=texto, command=lambda k=clave: m.mostrar(k))
+        btn.pack(fill="x", padx=gap, pady=gap // 2 or 2)
+        m.botones[clave] = btn
 
-
-def menu_switcher(left: ctk.CTkFrame, paginas: dict[str, ctk.CTkFrame], etiquetas: dict[str, str]):
-    """Botonera lateral que conmuta paginas y resalta la activa."""
-    botones: dict[str, ctk.CTkButton] = {}
-    gap = theme.GAP()
-
-    def mostrar(nombre: str):
-        paginas[nombre].tkraise()
-        for key, b in botones.items():
-            b.configure(fg_color="transparent" if key != nombre else theme.BTN_ACTIVE)
-
-    for key, texto in etiquetas.items():
-        btn = ctk.CTkButton(left, text=texto, command=lambda k=key: mostrar(k))
-        btn.pack(fill="x", padx=gap, pady=max(2, gap // 2))
-        botones[key] = btn
-
-    return mostrar, botones
+    if opciones:
+        m.mostrar(inicial or next(iter(opciones)))
+    return m
 
 
 def section_title(parent: ctk.CTkFrame, text: str, row: int = 0, column: int = 0, span: int = 1):

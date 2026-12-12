@@ -7,7 +7,7 @@ from datetime import datetime
 import pandas as pd
 
 from mtdataonemine.ui import theme
-from mtdataonemine.ui.components.scroll import scrollable_page
+from mtdataonemine.ui.components.layout import menu_lateral
 from mtdataonemine.ui.components import tarea
 from mtdataonemine.services import equipos_service as eq
 from mtdataonemine.services.cartir_service import (
@@ -85,58 +85,17 @@ def build_cartir_tab(
     all_equipment_names: lista opcional con todos los equipos (ej. ["LE001",...]) para calcular faltantes
     """
 
-    # ----- Toolbar superior -----
-    toolbar = ctk.CTkFrame(parent)
-    toolbar.pack(fill="x", padx=10, pady=(6, 2))
-
-    # ----- Layout: izquierda (menú) + derecha (panel dinámico) -----
-    container = ctk.CTkFrame(parent)
-    container.pack(fill="both", expand=True)
-    left = ctk.CTkFrame(container, width=theme.px(200))
-    left.pack(side="left", fill="y", padx=10, pady=10)
-    right = ctk.CTkFrame(container)
-    right.pack(side="left", fill="both", expand=True, padx=10, pady=10)
-
-    ctk.CTkLabel(left, text="Menú", font=theme.FONT_TITLE()).pack(pady=5)
-
-    # Paneles
-    panel_servidor = ctk.CTkFrame(right)
-    panel_equipos  = ctk.CTkFrame(right)
-    panel_informe  = ctk.CTkFrame(right)
-
-    # Contenido de cada panel dentro de un area con scroll vertical:
-    # el panel Informe apila varias tablas y no entraba completo en pantalla.
-    srv = scrollable_page(panel_servidor)
-    eqp = scrollable_page(panel_equipos)
-    inf = scrollable_page(panel_informe)
-
-    # ----- conmutador de paneles -----
-    botones: dict[str, ctk.CTkButton] = {}
-
-    def _activar(nombre: str):
-        for w in (panel_servidor, panel_equipos, panel_informe):
-            w.pack_forget()
-        for _, b in botones.items():
-            b.configure(fg_color="transparent")
-
-        # Orden: informe → equipos → servidor
-        if nombre == "informe":
-            panel_informe.pack(fill="both", expand=True)
-        elif nombre == "equipos":
-            panel_equipos.pack(fill="both", expand=True)
-        else:
-            panel_servidor.pack(fill="both", expand=True)
-
-        botones[nombre].configure(fg_color=theme.BTN_ACTIVE)
-
-    def _add_btn(key: str, text: str, target: str):
-        btn = ctk.CTkButton(left, text=text, command=lambda: _activar(target))
-        btn.pack(fill="x", pady=5)
-        botones[key] = btn
-
-    _add_btn("informe",  "Datos Informe",  "informe")
-    _add_btn("equipos",  "Datos Equipos",  "equipos")
-    _add_btn("servidor", "Datos Servidor", "servidor")
+    # ----- Menú lateral común (mismas medidas que Tag's) -----
+    # Cada panel lleva su propia area con scroll: el panel Informe apila
+    # varias tablas y no entraba completo en pantalla.
+    menu = menu_lateral(
+        parent,
+        {"informe": "Datos Informe", "equipos": "Datos Equipos", "servidor": "Datos Servidor"},
+        inicial="servidor",
+    )
+    srv = menu.paginas["servidor"]
+    eqp = menu.paginas["equipos"]
+    inf = menu.paginas["informe"]
 
     # ================== PANEL: SERVIDOR ==================
     ctk.CTkLabel(srv, text="Servidor", font=theme.FONT_SUBTITLE())\
@@ -577,7 +536,9 @@ def build_cartir_tab(
         # Refrescar informe completo (incluye detalle + totales)
         _generar_informe(df_detalle)
 
-    # Botón de toolbar “Actualizar Cartir”
+    # Acción “Actualizar Cartir”: arriba del menú lateral, bajo el título,
+    # para tenerla a mano (se usa constantemente). Antes vivía en una barra
+    # sobre el menú y lo desplazaba hacia abajo respecto de las otras pestañas.
     def _actualizar_cartir_full():
         _refresh_header_only()
         try:
@@ -585,15 +546,14 @@ def build_cartir_tab(
         except Exception as e:
             messagebox.showerror("Error", f"Error al actualizar: {e}")
 
-    ctk.CTkButton(toolbar, text="Actualizar Cartir", command=_actualizar_cartir_full)\
-        .pack(side="left", padx=6)
+    menu.accion("Actualizar Cartir", _actualizar_cartir_full)
 
     # Vista inicial.
     # La carga de datos se DIFIERE: antes se ejecutaban cuatro consultas al
     # servidor antes de que la ventana llegara a dibujarse, y el usuario veia
     # la aplicacion "colgada" durante todo ese tiempo. Ahora la ventana
     # aparece primero y los datos llegan un instante despues.
-    _activar("servidor")
+    menu.mostrar("servidor")
     turno_lbl.configure(text="Cargando datos del servidor…")
 
     def _carga_inicial():

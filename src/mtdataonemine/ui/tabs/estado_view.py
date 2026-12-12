@@ -10,7 +10,7 @@ from mtdataonemine.services.estado_service import (
     obtener_machine_status, exportar_machine_status_excel,
 )
 from mtdataonemine.ui import theme
-from mtdataonemine.ui.components.scroll import scrollable_page
+from mtdataonemine.ui.components.layout import menu_lateral
 
 COLS_ESTADO = ["LHD", "Operator", "Status", "Cambio", "CreatedAt"]
 
@@ -43,51 +43,12 @@ def build_estado_tab(parent: ctk.CTkFrame, get_selected_ip_cb):
 
     pad, gap = theme.PAD_X(), theme.GAP()
 
-    parent.grid_rowconfigure(0, weight=1)
-    parent.grid_columnconfigure(0, weight=1)
-
-    cont = ctk.CTkFrame(parent)
-    cont.grid(row=0, column=0, sticky="nsew", padx=pad, pady=pad)
-    cont.grid_rowconfigure(0, weight=1)
-    cont.grid_columnconfigure(0, weight=0, minsize=theme.px(180))
-    cont.grid_columnconfigure(1, weight=1)
-
-    # ----- Menú lateral -----
-    left = ctk.CTkFrame(cont, width=theme.px(180))
-    left.grid(row=0, column=0, sticky="ns", padx=(gap, gap), pady=gap)
-    ctk.CTkLabel(left, text="Menú", font=theme.FONT_TITLE()).pack(pady=(gap, pad))
-
-    right = ctk.CTkFrame(cont)
-    right.grid(row=0, column=1, sticky="nsew", padx=(0, gap), pady=gap)
-    right.grid_rowconfigure(0, weight=1)
-    right.grid_columnconfigure(0, weight=1)
-
-    panel_estado = ctk.CTkFrame(right)
-    panel_machine = ctk.CTkFrame(right)
-    for p in (panel_estado, panel_machine):
-        p.grid(row=0, column=0, sticky="nsew")
-        p.grid_columnconfigure(0, weight=1)
-
-    # Contenido de cada panel dentro de un area con scroll vertical.
-    est = scrollable_page(panel_estado)
-    mach = scrollable_page(panel_machine)
+    # Menú lateral común (mismas medidas que Tag's); cada panel con scroll.
+    menu = menu_lateral(parent, {"estado": "Estado Select", "machine": "Máquina Status"})
+    est = menu.paginas["estado"]
+    mach = menu.paginas["machine"]
     est.grid_columnconfigure(0, weight=1)
     mach.grid_columnconfigure(0, weight=1)
-
-    botones: dict[str, ctk.CTkButton] = {}
-
-    def _activar(nombre: str):
-        (panel_estado if nombre == "estado" else panel_machine).tkraise()
-        for key, b in botones.items():
-            b.configure(fg_color="transparent" if key != nombre else theme.BTN_ACTIVE)
-
-    def _add_btn(key, text):
-        btn = ctk.CTkButton(left, text=text, command=lambda: _activar(key))
-        btn.pack(fill="x", padx=gap, pady=gap // 2 or 2)
-        botones[key] = btn
-
-    _add_btn("estado", "Estado Select")
-    _add_btn("machine", "Máquina Status")
 
     # ==================== PANEL: ESTADO ====================
     est.grid_rowconfigure(2, weight=1)
@@ -279,4 +240,4 @@ def build_estado_tab(parent: ctk.CTkFrame, get_selected_ip_cb):
 
 
 
-    _activar("estado")
+    menu.mostrar("estado")

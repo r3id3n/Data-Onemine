@@ -2346,6 +2346,10 @@
    'C:\\Users\\Felipe Valencia\\Documents\\Onemine\\SGP '
    'Data-Onemine\\src\\mtdataonemine\\ui\\components\\date_field.py',
    'PYMODULE'),
+  ('mtdataonemine.ui.components.layout',
+   'C:\\Users\\Felipe Valencia\\Documents\\Onemine\\SGP '
+   'Data-Onemine\\src\\mtdataonemine\\ui\\components\\layout.py',
+   'PYMODULE'),
   ('mtdataonemine.ui.components.ping_panel',
    'C:\\Users\\Felipe Valencia\\Documents\\Onemine\\SGP '
    'Data-Onemine\\src\\mtdataonemine\\ui\\components\\ping_panel.py',
